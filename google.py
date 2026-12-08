@@ -123,23 +123,25 @@ def get_region_dropdown(page, table_index):
 
 def is_region_dropdown(page, dropdown):
     """
-    True if the dropdown's options look like regions, e.g. 'Iowa (us-central1)',
-    so another selector on the page (such as 'Consumption model') is never used.
+    True if the dropdown selects a region (its shown value looks like
+    'Iowa (us-central1)'), so another selector on the page, such as
+    'Consumption model', is never used.
     """
 
-    listbox_id = dropdown.get_attribute("aria-controls")
+    region_like = re.compile(r"\([a-z]+(-[a-z]+)+\d+\)")
 
-    if not listbox_id:
-        return False
+    label = dropdown.locator('[jsname="Fb0Bif"]')
+    try:
+        shown = label.first.inner_text(timeout=2000).strip() if label.count() else ""
+    except Exception:
+        shown = ""
 
-    values = page.locator(
-        f'[role="listbox"][id="{listbox_id}"] [role="option"][data-value]'
-    ).evaluate_all("els => els.map(e => e.getAttribute('data-value'))")
+    print(f"    dropdown shows: '{shown}'", flush=True)
 
-    if not values:
-        return True   # options not rendered until opened: cannot tell, accept
+    if shown:
+        return bool(region_like.search(shown))
 
-    return any(re.search(r"\([a-z]+(-[a-z]+)+\d+\)", v or "") for v in values)
+    return True   # nothing shown: cannot tell, accept
 
 
 def get_region_listbox(page, dropdown):
