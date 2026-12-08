@@ -157,6 +157,10 @@ def load_azure():
     if unmapped:
         print(f"  Azure: no GPU count for {len(unmapped)} sizes (skipped):", ", ".join(unmapped[:8]), "...")
     z = z[z["n"].notna()]
+    # placeholder prices Azure publishes for a few days when a region launches
+    # (e.g. $0.01 for an 8-GPU VM in eastus3 on 1 Dec 2026)
+    for col in ["OnDemandPrice", "SpotPrice", "LowPriorityPrice"]:
+        z.loc[z[col] <= 0.02, col] = np.nan
     # some sizes (e.g. GB200 v6) have no Accelerator value: infer it from the size name
     gpu = z["Accelerator"].fillna(z["InstanceType"]).map(canonical_gpu)
     prod = z["InstanceType"].str.replace("Standard_", "", regex=False) + \
@@ -309,7 +313,9 @@ def load_google():
 LOADERS = [
     ("AWS", load_aws), ("Azure", load_azure), ("Oracle (OCI)", load_oci),
     ("CoreWeave NA", lambda: load_coreweave("coreweave_na_pricing_history.csv", "North America")),
-    ("CoreWeave EU", lambda: load_coreweave("coreweave_eu_pricing_history.csv", "Europe")),
+    # coreweave_eu_pricing_history.csv is not loaded: its GPU rows were an exact copy of the
+    # North America rows every day (the page showed the same table twice), and CoreWeave's
+    # pricing page has had one price list with no region option since 1 Dec 2026.
     ("Spheron", load_spheron), ("Verda", load_verda), ("Google Cloud", load_google),
 ]
 
