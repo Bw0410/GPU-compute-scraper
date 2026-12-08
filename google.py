@@ -1,5 +1,6 @@
 
 import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -45,7 +46,10 @@ def find_gpu_tables(page):
             for h in table.locator("th").all_inner_texts()
         ]
         visible = table.is_visible()
-        usable = visible and any("Machine type" in h for h in headers)
+        # machine tables (A2/A3/A4/G2/G4...) and the per-GPU price table for N1 GPUs
+        usable = visible and any(
+            "Machine type" in h or "GPU price" in h for h in headers
+        )
 
         print(
             f"  Table {i}: visible={visible}, usable={usable}, "
@@ -77,8 +81,8 @@ def get_table_title(page, table_index):
             while (el) {
                 let prev = el.previousElementSibling;
                 while (prev) {
-                    const h = prev.matches("h1,h2,h3,h4")
-                        ? prev : prev.querySelector("h1,h2,h3,h4");
+                    const h = prev.matches("h2,h3")
+                        ? prev : prev.querySelector("h2,h3");
                     if (h && h.innerText.trim()) return h.innerText.trim();
                     prev = prev.previousElementSibling;
                 }
@@ -96,22 +100,46 @@ def get_region_dropdown(page, table_index):
 
     table = get_gpu_table(page, table_index)
 
-    section = table.locator(
-        "xpath=ancestor::div[contains(@class, 'UAquKe')][1]"
-    )
+    # 1) the table's own pricing section; 2) otherwise the nearest enclosing
+    #    element that contains a dropdown (some tables share one region selector)
+    own = table.locator("xpath=ancestor::div[contains(@class, 'UAquKe')][1]")
+    enclosing = table.locator("xpath=ancestor::*[.//*[@role='combobox']]")
+    # nearest first: own section, then enclosing elements from the inside out
+    sections = [own] if own.count() else []
+    sections += [enclosing.nth(k) for k in range(enclosing.count() - 1, -1, -1)]
 
-    if section.count() == 0:
-        raise RuntimeError("GPU pricing section not found")
+    for section in sections:
 
-    dropdowns = section.locator('[role="combobox"]')
+        dropdowns = section.locator('[role="combobox"]')
 
-    for i in range(dropdowns.count()):
-        dropdown = dropdowns.nth(i)
+        for i in range(dropdowns.count()):
+            dropdown = dropdowns.nth(i)
 
-        if dropdown.is_visible():
-            return dropdown
+            if dropdown.is_visible() and is_region_dropdown(page, dropdown):
+                return dropdown
 
     raise RuntimeError("GPU region dropdown not found")
+
+
+def is_region_dropdown(page, dropdown):
+    """
+    True if the dropdown's options look like regions, e.g. 'Iowa (us-central1)',
+    so another selector on the page (such as 'Consumption model') is never used.
+    """
+
+    listbox_id = dropdown.get_attribute("aria-controls")
+
+    if not listbox_id:
+        return False
+
+    values = page.locator(
+        f'[role="listbox"][id="{listbox_id}"] [role="option"][data-value]'
+    ).evaluate_all("els => els.map(e => e.getAttribute('data-value'))")
+
+    if not values:
+        return True   # options not rendered until opened: cannot tell, accept
+
+    return any(re.search(r"\([a-z]+(-[a-z]+)+\d+\)", v or "") for v in values)
 
 
 def get_region_listbox(page, dropdown):
