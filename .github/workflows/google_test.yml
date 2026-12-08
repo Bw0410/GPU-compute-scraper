@@ -4,9 +4,11 @@ name: Daily Google Cloud GPU Pricing Scraper
 on:
   workflow_dispatch:  # Allow manual runs
 
+  # Twice a day (09:47 and 21:47 Singapore time). Runs at an off-peak minute because
+  # GitHub delays runs scheduled on the hour; the second run is a backup.
+  # Every run is ADDED to the CSV, nothing is overwritten.
   schedule:
-    - cron: '0 9 * * *'
-      timezone: 'Asia/Singapore'
+    - cron: '47 1,13 * * *'
 
 permissions:
   contents: write
@@ -39,6 +41,8 @@ jobs:
 
       - name: Run Google Cloud scraper
         run: python google.py
+        # a few failed regions should not stop the rows that did work from being saved
+        continue-on-error: true
 
       - name: Show CSV output
         if: always()
@@ -60,7 +64,8 @@ jobs:
           retention-days: 30
 
       - name: Commit and push CSV
-        if: success()
+        # only save data from the main branch (test runs on other branches just upload the CSV)
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
@@ -68,8 +73,9 @@ jobs:
           git add google_cloud_gpu_pricing.csv
 
           if ! git diff --staged --quiet; then
-            git commit -m "Update Google GPU pricing - $(date +'%Y-%m-%d')"
-            git push
+            git commit -m "Update Google GPU pricing - $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git pull --rebase origin main
+            git push origin HEAD:main
           else
             echo "No changes to commit"
           fi
