@@ -22,7 +22,7 @@ OUT_CSV = 'AZURE.csv'
 API_URL = 'https://prices.azure.com/api/retail/prices'
 # Azure GPU VM families: NC, ND, NV, NG
 PREFIXES = ['Standard_NC', 'Standard_ND', 'Standard_NV', 'Standard_NG']
-GPU_MODELS = ['MI300X', 'H200', 'H100', 'A100', 'A10', 'V620', 'V710', 'V100', 'P100', 'P40', 'T4', 'M60', 'K80', 'MI25']
+GPU_MODELS = ['GB300', 'GB200', 'MI300X', 'H200', 'H100', 'A100', 'A10', 'V620', 'V710', 'V100', 'P100', 'P40', 'T4', 'M60', 'K80', 'MI25']
 
 extracted_at = datetime.now(ZoneInfo('Asia/Singapore'))
 
@@ -70,6 +70,12 @@ SERIES_GPU = [
     (r'^NV\d+$',          'M60'),    # NV v1
     (r'^NV\d+s_v3$',      'M60'),    # NV v3
     (r'^NV\d+as_v4$',     'MI25'),   # NV v4 (AMD Radeon Instinct MI25, partial GPU)
+    (r'^NV\d+ahs_v4$',    'MI25'),   # NV v4 high-memory variants
+    (r'^NC\d+r?_Promo$',  'K80'),    # NC v1 promo sizes
+    (r'^NV\d+_Promo$',    'M60'),    # NV v1 promo sizes
+    (r'^NV\d+s_v2$',      'M60'),    # NV v2
+    (r'^ND\d+s_v2$',      'V100'),   # ND v2 without InfiniBand (ND40s_v2)
+    (r'.*RTXPRO6000BSE',  'RTX PRO 6000'),  # NC RTX PRO 6000 Blackwell Server Edition v6
 ]
 
 

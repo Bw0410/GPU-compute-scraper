@@ -157,10 +157,18 @@ def parse_catalog(data):
     return pd.DataFrame(rows)
 
 
+# Per-GPU products that are NOT the public cloud GPU rental price: software licences
+# (NVIDIA AI Enterprise), on-premises Cloud@Customer racks and committed-use prices.
+# Taking "the lowest matching price" used to pick these, e.g. $2.50 NVIDIA AI Enterprise
+# licence instead of the $10.00 H100 GPU price.
+NOT_RENTAL = r'NVIDIA AI Enterprise|Cloud@Customer|Resource Commit'
+
+
 def gpu_items_of(catalog):
-    """Products billed per GPU (excludes VMware bundles)."""
+    """Products billed per GPU (excludes VMware bundles, licences and on-prem prices)."""
     return catalog[catalog['metricName'].str.contains('GPU', case=False)
-                   & ~catalog['serviceCategory'].str.contains('VMware', case=False)]
+                   & ~catalog['serviceCategory'].str.contains('VMware', case=False)
+                   & ~catalog['displayName'].str.contains(NOT_RENTAL, case=False, regex=True)]
 
 
 def find_price(catalog, gpu_items, shape, info, gpus):

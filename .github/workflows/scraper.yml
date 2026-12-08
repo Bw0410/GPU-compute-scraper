@@ -1,9 +1,19 @@
 name: Run GPU Scraper
 
 on:
+  # Twice a day (10:17 and 22:17 Singapore time). Runs at an off-peak minute because
+  # GitHub delays runs scheduled on the hour (late runs used to skip whole days).
+  # Each scraper replaces a same-day re-run, so the second run is a free backup.
   schedule:
-    - cron: '0 15 * * *'
+    - cron: '17 2,14 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gpu-scraper
+  cancel-in-progress: false
 
 jobs:
   scrape:
@@ -31,28 +41,39 @@ jobs:
 
       - name: Run AWS script
         run: python AWS_script.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
 
       - name: Run Verda script
         run: python Verda_script.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
 
       - name: Run Coreweave script
         run: python coreweave.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
 
       - name: Run Spheron script 
         run: python Spheron.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
 
       - name: Run Azure script
         run: python Azure_script.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
 
       - name: Run OCI script
         run: python OCI_script.py
+        continue-on-error: true   # one broken scraper must not lose the others' data
         
       - name: Commit and push changes
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add AMZN.csv verda_pricing_history.csv coreweave_na_pricing_history.csv coreweave_eu_pricing_history.csv spheron_pricing_history.csv AZURE.csv OCI.csv 
-          git commit -m "Update GPU pricing data - $(date +'%Y-%m-%d')" || echo "No changes to commit"
-          git push
-          git commit -m "Update GPU pricing data - $(date +'%Y-%m-%d')" || echo "No changes to commit"
-          git push
+          git add AMZN.csv verda_pricing_history.csv coreweave_na_pricing_history.csv coreweave_eu_pricing_history.csv spheron_pricing_history.csv AZURE.csv OCI.csv
+          [ -f coreweave_cpu_pricing_history.csv ] && git add coreweave_cpu_pricing_history.csv
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Update GPU pricing data - $(date +'%Y-%m-%d')"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi

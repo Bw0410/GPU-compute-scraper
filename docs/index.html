@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Rental Price Tracker</title>
+<meta name="claude:search" content="An interactive tracker of daily GPU rental list prices across cloud providers. Filter by company, GPU model, product, price type and location to chart price per GPU-hour over time, compare providers, and check data coverage. A price dashboard with a line chart, latest-price table and coverage table.">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66;
+    --line: #e4e3de; --accent: #1f5fbf; --accent-soft: #e8effa; --warn: #a3520b; --warn-soft: #fbefe2;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  header { padding: 20px 28px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0 0 4px; font-size: 20px; font-weight: 650; }
+  header .sub { color: var(--muted); }
+  nav { display: flex; gap: 4px; padding: 0 28px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; padding: 10px 14px; font: inherit; color: var(--muted);
+               border-bottom: 2px solid transparent; cursor: pointer; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 20px 28px 40px; }
+  .tab { display: none; } .tab.on { display: block; }
+  .layout { display: grid; grid-template-columns: 290px 1fr; gap: 20px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .filters .group { margin-bottom: 14px; }
+  .filters h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+                margin: 0 0 6px; display: flex; justify-content: space-between; align-items: center; }
+  .filters h3 span { text-transform: none; letter-spacing: 0; }
+  .linkbtn { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 0 0 0 6px; }
+  .checks { max-height: 170px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .checks.short { max-height: none; }
+  .checks label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; cursor: pointer; }
+  .checks label.dim { color: #b3b2ac; }
+  input[type=search] { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; font: inherit; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; font-size: 13px; }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .bar .info { color: var(--muted); }
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  .btn:hover { border-color: #c9c8c1; }
+  .alert { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; display: none; }
+  #chart { height: 520px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); cursor: pointer; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .up { color: #a8321f; } .down { color: #1d7a46; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; }
+  .pill.ok { background: #e5f4ea; color: #1d7a46; } .pill.stale { background: var(--warn-soft); color: var(--warn); }
+  .pill.one { background: #eeeeea; color: var(--muted); }
+  .pill.partial { background: #fdf6dc; color: #7a5a00; }
+  td { white-space: nowrap; } #latest td:nth-child(3) { white-space: normal; }
+  .tablewrap { max-height: 360px; overflow: auto; margin-top: 14px; }
+  .notes h2 { font-size: 16px; margin: 18px 0 6px; } .notes li { margin-bottom: 4px; }
+  .notes { max-width: 860px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>GPU Rental Price Tracker</h1>
+  <div class="sub" id="subtitle">Loading data…</div>
+</header>
+<nav>
+  <button class="on" data-tab="explore">Price explorer</button>
+  <button data-tab="coverage">Data coverage</button>
+  <button data-tab="notes">Method &amp; notes</button>
+</nav>
+<main>
+  <!-- ======================= EXPLORER ======================= -->
+  <section class="tab on" id="explore">
+    <div class="layout">
+      <div class="panel filters">
+        <div class="group"><h3>Company <span><button class="linkbtn" data-all="company">All</button><button class="linkbtn" data-none="company">None</button></span></h3>
+          <div class="checks short" id="f-company"></div></div>
+        <div class="group"><h3>GPU <span><button class="linkbtn" id="main-gpus">Main AI</button><button class="linkbtn" data-all="gpu">All</button><button class="linkbtn" data-none="gpu">None</button></span></h3>
+          <div class="checks" id="f-gpu"></div></div>
+        <div class="group"><h3>Price type <span><button class="linkbtn" data-all="type">All</button><button class="linkbtn" data-none="type">None</button></span></h3>
+          <div class="checks short" id="f-type"></div></div>
+        <div class="group"><h3>GPUs per product <span><button class="linkbtn" data-all="count">All</button><button class="linkbtn" data-none="count">None</button></span></h3>
+          <div class="checks short" id="f-count"></div></div>
+        <div class="group"><h3>Operating system</h3>
+          <div class="seg">
+            <label><input type="radio" name="os" value="Linux" checked>Linux</label>
+            <label><input type="radio" name="os" value="Windows">Windows</label>
+            <label><input type="radio" name="os" value="all">Both</label>
+          </div></div>
+        <div class="group"><h3>Location <span><button class="linkbtn" data-all="region">All</button><button class="linkbtn" data-none="region">None</button></span></h3>
+          <input type="search" id="region-search" placeholder="Search regions…">
+          <div class="checks" id="f-region"></div></div>
+        <div class="group"><h3>Show locations as</h3>
+          <div class="seg">
+            <label><input type="radio" name="rmode" value="median" checked>Median</label>
+            <label><input type="radio" name="rmode" value="each">Each one</label>
+          </div></div>
+        <div class="group"><h3>Products <span><button class="linkbtn" data-all="product">All</button><button class="linkbtn" data-none="product">None</button></span></h3>
+          <input type="search" id="product-search" placeholder="Search products…">
+          <div class="checks" id="f-product"></div></div>
+      </div>
+
+      <div>
+        <div class="panel">
+          <div class="bar">
+            <div class="info" id="info"></div>
+            <div>
+              <label style="margin-right:10px"><input type="checkbox" id="logy"> Log scale</label>
+              <button class="btn" id="download">Download shown data (CSV)</button>
+            </div>
+          </div>
+          <div class="alert" id="alert"></div>
+          <div id="chart"></div>
+          <div class="tablewrap"><table id="latest"></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= COVERAGE ======================= -->
+  <section class="tab" id="coverage">
+    <div class="panel">
+      <div class="bar"><div class="info" id="cov-info"></div>
+        <button class="btn" id="cov-download">Download coverage (CSV)</button></div>
+      <div class="tablewrap" style="max-height:none"><table id="cov"></table></div>
+    </div>
+  </section>
+
+  <!-- ======================= NOTES ======================= -->
+  <section class="tab" id="notes">
+    <div class="panel notes">
+      <h2>What the numbers are</h2>
+      <ul>
+        <li>All prices are <b>US dollars per GPU-hour</b>: the listed hourly price of a product divided by the number of GPUs in it.</li>
+        <li>Each <b>product</b> (instance type or configuration) is kept separate, so an 8-GPU H100 server and a 1-GPU H100 VM are different lines. Multi-GPU products usually include faster GPU-to-GPU networking.</li>
+        <li>Prices are <b>published list prices</b>, not negotiated or transacted prices. Large customers typically pay less under long-term contracts.</li>
+        <li>Data are collected once a day by automated scrapers and this page is rebuilt after each run. Missing days appear as gaps in the lines; they are not filled in.</li>
+        <li>"Median" location mode shows, for each product and day, the median price across the selected locations.</li>
+      </ul>
+      <h2>Price types</h2>
+      <ul>
+        <li><b>On-demand:</b> standard pay-as-you-go price.</li>
+        <li><b>Spot / Low-priority:</b> discounted capacity that the provider can reclaim at short notice. AWS spot prices are set by AWS's own algorithm and change gradually; they are not a market auction.</li>
+        <li><b>1-year / 3-year commitment (Google):</b> price with a committed-use discount.</li>
+        <li><b>Inference (single GPU) (CoreWeave):</b> CoreWeave's separate single-GPU inference price.</li>
+      </ul>
+      <h2>Provider-specific treatment</h2>
+      <ul>
+        <li><b>AWS:</b> spot prices only; median across availability zones within each region. Instances with fractional GPUs (g6f, gr6f) are excluded.</li>
+        <li><b>Azure:</b> GPUs per VM size taken from Azure's published size tables; fractional sizes (e.g. 1/6 of an A10) are converted to a full-GPU price. Sizes without a known GPU count are excluded. Spot prices identical to on-demand are treated as missing.</li>
+        <li><b>Oracle (OCI):</b> one global price for all commercial regions.</li>
+        <li><b>CoreWeave:</b> North America and Europe price lists; per-server prices divided by GPUs per server. "Contact sales" entries are excluded.</li>
+        <li><b>Spheron:</b> prices are already per GPU. "Reserve" (unpriced) GPUs are excluded.</li>
+        <li><b>Verda:</b> per-instance prices divided by GPU count; AI-model token prices on the same page are excluded.</li>
+        <li><b>Google Cloud:</b> on-demand and committed-use prices only; the scraped spot column is not reliable yet.</li>
+      </ul>
+      <h2>Known data issues (as of 8 December 2026)</h2>
+      <ul>
+        <li><b>Verda:</b> GPU prices stopped being captured after 4 November 2026; since then the scraper picks up AI-model token prices instead (the page layout changed).</li>
+        <li><b>Google Cloud:</b> history starts 8 December 2026. Earlier runs overwrote the file instead of appending. Only L4 and RTX PRO 6000 machine types are currently captured.</li>
+        <li><b>CoreWeave Europe:</b> GPU prices are no longer in CoreWeave's pricing page HTML after 30 November 2026; only North America is collected.</li>
+        <li><b>Oracle (OCI):</b> before 9 December 2026, H100, H200, B200, GB200 and L40S were recorded at a software-licence or on-premises price (e.g. $2.50 instead of $10.00 for H100). Those rows are excluded; correct prices are collected from 9 December.</li>
+        <li>The <b>Data coverage</b> tab flags any company and GPU whose data has gone stale.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script>
+const S = { data: null, sel: {} };
+const $ = id => document.getElementById(id);
+const fmt = v => v == null ? "–" : "$" + (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+const countLabel = n => { const f = {0.125:"1/8",0.1667:"1/6",0.25:"1/4",0.3333:"1/3",0.5:"1/2",0.6667:"2/3"};
+  const k = Math.round(n*10000)/10000; return f[k] || String(n); };
+const countKey = n => Number.isInteger(n) ? String(n) : "fractional";
+const median = a => { const b = a.filter(x => x != null).sort((x,y)=>x-y); if (!b.length) return null;
+  const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m-1]+b[m]) / 2; };
+
+// ---------- tabs ----------
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.id === b.dataset.tab));
+  if (b.dataset.tab === "explore") Plotly.Plots.resize("chart");
+});
+
+// ---------- checkbox lists ----------
+function buildChecks(key, values, checked, labelFn = v => v) {
+  const box = $("f-" + key);
+  box.innerHTML = "";
+  S.sel[key] = new Set(values.filter(v => checked(v)));
+  values.forEach(v => {
+    const l = document.createElement("label");
+    l.dataset.value = v;
+    l.innerHTML = `<input type="checkbox" ${S.sel[key].has(v) ? "checked" : ""}> ${labelFn(v)}`;
+    l.querySelector("input").onchange = e => { e.target.checked ? S.sel[key].add(v) : S.sel[key].delete(v); update(key); };
+    box.appendChild(l);
+  });
+}
+function setAll(key, on) {
+  const box = $("f-" + key);
+  box.querySelectorAll("label").forEach(l => {
+    if (l.style.display === "none") return;
+    const v = l.dataset.value; l.querySelector("input").checked = on;
+    on ? S.sel[key].add(v) : S.sel[key].delete(v);
+  });
+  update(key);
+}
+document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => setAll(b.dataset.all, true));
+document.querySelectorAll("[data-none]").forEach(b => b.onclick = () => setAll(b.dataset.none, false));
+$("main-gpus").onclick = () => {
+  $("f-gpu").querySelectorAll("label").forEach(l => {
+    const on = S.data.main_gpus.includes(l.dataset.value);
+    l.querySelector("input").checked = on; on ? S.sel.gpu.add(l.dataset.value) : S.sel.gpu.delete(l.dataset.value);
+  });
+  update("gpu");
+};
+function search(inputId, key) {
+  $(inputId).oninput = e => { const q = e.target.value.toLowerCase();
+    $("f-" + key).querySelectorAll("label").forEach(l => l.style.display = l.dataset.value.toLowerCase().includes(q) ? "" : "none"); };
+}
+search("region-search", "region"); search("product-search", "product");
+document.querySelectorAll("input[name=os], input[name=rmode]").forEach(r => r.onchange = () => update("os"));
+$("logy").onchange = () => draw();
+
+// ---------- filtering ----------
+const osSel = () => document.querySelector("input[name=os]:checked").value;
+function matches(s, skip = []) {
+  const sel = S.sel, os = osSel(), k = x => skip.includes(x);
+  return (k("company") || sel.company.has(s.c)) && (k("gpu") || sel.gpu.has(s.g)) &&
+         (k("type") || sel.type.has(s.t)) && (k("count") || sel.count.has(countKey(s.n))) &&
+         (os === "all" || s.o === os) && (k("region") || sel.region.has(s.r)) &&
+         (k("product") || sel.product.has(s.p));
+}
+// grey out options that would return nothing given the other filters
+function refreshAvailability() {
+  for (const key of ["company","gpu","type","count","region","product"]) {
+    const field = {company:"c",gpu:"g",type:"t",region:"r",product:"p"}[key];
+    const skip = key === "product" ? ["product"] : [key, "product"];
+    const avail = new Set(S.data.series.filter(s => matches(s, skip)).map(s => key === "count" ? countKey(s.n) : s[field]));
+    $("f-" + key).querySelectorAll("label").forEach(l => l.classList.toggle("dim", !avail.has(l.dataset.value)));
+  }
+}
+// when an upstream filter changes, reset products to everything that now matches
+function update(changed) {
+  if (changed !== "product") {
+    const prods = [...new Set(S.data.series.filter(s => matches(s, ["product"])).map(s => s.p))].sort();
+    const all = [...new Set(S.data.series.map(s => s.p))].sort();
+    buildChecks("product", all, p => prods.includes(p));
+    // show matching products first
+    const box = $("f-product"); [...box.children].sort((a,b) => (S.sel.product.has(b.dataset.value) - S.sel.product.has(a.dataset.value)) || a.dataset.value.localeCompare(b.dataset.value)).forEach(l => box.appendChild(l));
+    $("product-search").dispatchEvent(new Event("input"));
+  }
+  refreshAvailability();
+  draw();
+}
+
+// ---------- lines ----------
+function lines() {
+  const each = document.querySelector("input[name=rmode]:checked").value === "each";
+  const groups = new Map();
+  for (const s of S.data.series) {
+    if (!matches(s)) continue;
+    const key = [s.c, s.p, s.t, s.o, each ? s.r : ""].join("|");
+    if (!groups.has(key)) groups.set(key, { c: s.c, g: s.g, p: s.p, t: s.t, o: s.o, r: each ? s.r : null, members: [] });
+    groups.get(key).members.push(s);
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const v = S.data.dates.map((_, i) => g.members.length === 1 ? g.members[0].v[i] : median(g.members.map(m => m.v[i])));
+    const obs = v.map((x, i) => [i, x]).filter(([, x]) => x != null);
+    if (!obs.length) continue;
+    const regions = [...new Set(g.members.map(m => m.r))];
+    let label = `${g.c} · ${g.p} · ${g.t}`;
+    if (osSel() === "all") label += ` · ${g.o}`;
+    if (g.r) label += ` · ${g.r}`;
+    out.push({ ...g, v, label, nreg: regions.length,
+      first: obs[0][1], last: obs[obs.length-1][1], lastDate: S.data.dates[obs[obs.length-1][0]], days: obs.length });
+  }
+  out.sort((a, b) => b.last - a.last);
+  return out;
+}
+
+const MAX_LINES = 60;
+function draw() {
+  const L = lines();
+  const shown = L.slice(0, MAX_LINES);
+  $("info").textContent = `${L.length} line${L.length === 1 ? "" : "s"} · ${S.data.dates[0]} to ${S.data.dates.at(-1)}`;
+  const alert = $("alert");
+  if (L.length > MAX_LINES) { alert.style.display = "block";
+    alert.textContent = `Showing the ${MAX_LINES} highest-priced of ${L.length} lines. Narrow the filters (e.g. fewer GPUs or locations) to see the rest.`; }
+  else if (!L.length) { alert.style.display = "block"; alert.textContent = "No data for this combination of filters."; }
+  else alert.style.display = "none";
+
+  const traces = shown.map(l => ({
+    x: S.data.dates, y: l.v, name: l.label, mode: "lines+markers", connectgaps: false,
+    marker: { size: 3 }, line: { width: 1.6, dash: l.t === "On-demand" || l.t.includes("commitment") ? "solid" : "dot" },
+    hovertemplate: `<b>%{fullData.name}</b><br>%{x}: $%{y:.3f} per GPU-hour` + (l.nreg > 1 ? `<br>median of ${l.nreg} locations` : "") + "<extra></extra>",
+  }));
+  Plotly.react("chart", traces, {
+    margin: { l: 60, r: 10, t: 10, b: 40 }, hovermode: "closest",
+    yaxis: { title: "USD per GPU-hour", type: $("logy").checked ? "log" : "linear", rangemode: "tozero", gridcolor: "#eee" },
+    xaxis: { gridcolor: "#f2f2f2" },
+    legend: { orientation: "h", y: -0.12, font: { size: 11 } }, showlegend: shown.length <= 12,
+    paper_bgcolor: "white", plot_bgcolor: "white",
+  }, { responsive: true, displaylogo: false });
+
+  const rows = L.map(l => {
+    const ch = l.first ? (l.last / l.first - 1) * 100 : null;
+    const cls = ch > 0.05 ? "up" : ch < -0.05 ? "down" : "";
+    return `<tr><td>${l.c}</td><td>${l.g}</td><td>${l.p}</td><td>${l.t}</td><td>${l.r ?? (l.nreg > 1 ? l.nreg + " locations (median)" : [...new Set(l.members.map(m=>m.r))][0])}</td>
+      <td class="num">${fmt(l.last)}</td><td class="num ${cls}">${ch == null ? "–" : (ch > 0 ? "+" : "") + ch.toFixed(1) + "%"}</td>
+      <td class="num">${l.days}</td><td>${l.lastDate}</td></tr>`; }).join("");
+  $("latest").innerHTML = `<thead><tr><th>Company</th><th>GPU</th><th>Product</th><th>Price type</th><th>Location</th>
+    <th class="num">Latest $/GPU-hr</th><th class="num">Change since first day</th><th class="num">Days with data</th><th>Last data</th></tr></thead><tbody>${rows}</tbody>`;
+  S.lastLines = L;
+}
+
+// ---------- CSV ----------
+function downloadCSV(name, header, rows) {
+  const esc = x => { const s = x == null ? "" : String(x); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const blob = new Blob([[header, ...rows].map(r => r.map(esc).join(",")).join("\n")], { type: "text/csv" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+$("download").onclick = () => {
+  const rows = [];
+  for (const l of S.lastLines) l.v.forEach((v, i) => { if (v != null)
+    rows.push([S.data.dates[i], l.c, l.g, l.p, l.t, l.o, l.r ?? (l.nreg > 1 ? `median of ${l.nreg} locations` : l.members[0].r), v]); });
+  downloadCSV("gpu_prices_filtered.csv", ["date","company","gpu","product","price_type","os","location","usd_per_gpu_hour"], rows);
+};
+
+// ---------- coverage ----------
+function coverage() {
+  const D = S.data.dates, lastIdx = D.length - 1, groups = new Map();
+  for (const s of S.data.series) {
+    const k = s.c + "|" + s.g;
+    if (!groups.has(k)) groups.set(k, { c: s.c, g: s.g, has: new Array(D.length).fill(false), products: new Set(), regions: new Set(), types: new Set() });
+    const g = groups.get(k); s.v.forEach((v, i) => { if (v != null) g.has[i] = true; });
+    g.products.add(s.p); g.regions.add(s.r); g.types.add(s.t);
+    let li = -1; s.v.forEach((v, i) => { if (v != null) li = i; });
+    g.regLast = g.regLast || {}; g.regLast[s.r] = Math.max(g.regLast[s.r] ?? -1, li);
+  }
+  const rows = [...groups.values()].map(g => {
+    const idx = g.has.map((h, i) => h ? i : -1).filter(i => i >= 0);
+    const first = idx[0], last = idx.at(-1), days = idx.length, missing = (last - first + 1) - days;
+    const stale = lastIdx - last > 2;
+    const staleRegs = Object.entries(g.regLast).filter(([, li]) => lastIdx - li > 2).map(([r]) => r);
+    const status = days === 1 ? "one" : stale ? "stale" : staleRegs.length ? "partial" : "ok";
+    return { ...g, first: D[first], last: D[last], days, missing, status, staleRegs };
+  }).sort((a, b) => a.c.localeCompare(b.c) || S.data.main_gpus.indexOf(b.g) - S.data.main_gpus.indexOf(a.g) || a.g.localeCompare(b.g));
+  const label = { ok: "Up to date", stale: "Stale", partial: "Some locations stale", one: "Single day" };
+  $("cov-info").textContent = `${rows.length} company × GPU combinations · ${rows.filter(r => r.status === "stale").length} stale, ${rows.filter(r => r.status === "partial").length} partly stale (no data in the last 3 days)`;
+  $("cov").innerHTML = `<thead><tr><th>Company</th><th>GPU</th><th>First date</th><th>Last date</th><th class="num">Days with data</th>
+    <th class="num">Missing days in between</th><th class="num">Products</th><th class="num">Locations</th><th>Price types</th><th>Status</th><th>Stale locations</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${r.c}</td><td>${r.g}</td><td>${r.first}</td><td>${r.last}</td><td class="num">${r.days}</td>
+      <td class="num">${r.missing || ""}</td><td class="num">${r.products.size}</td><td class="num">${r.regions.size}</td>
+      <td>${[...r.types].join(", ")}</td><td><span class="pill ${r.status}">${label[r.status]}</span></td>
+      <td>${r.status === "partial" ? r.staleRegs.slice(0, 4).join(", ") + (r.staleRegs.length > 4 ? ` +${r.staleRegs.length - 4} more` : "") : ""}</td></tr>`).join("") + "</tbody>";
+  $("cov-download").onclick = () => downloadCSV("gpu_price_coverage.csv",
+    ["company","gpu","first_date","last_date","days_with_data","missing_days_between","products","locations","price_types","status","stale_locations"],
+    rows.map(r => [r.c, r.g, r.first, r.last, r.days, r.missing, r.products.size, r.regions.size, [...r.types].join("; "), label[r.status], r.staleRegs.join("; ")]));
+}
+
+// ---------- init ----------
+fetch("data/series.json").then(r => r.json()).then(d => {
+  S.data = d;
+  const uniq = f => [...new Set(d.series.map(f))];
+  $("subtitle").textContent = `Daily GPU rental list prices from ${uniq(s => s.c).length} providers · ${d.dates[0]} to ${d.dates.at(-1)} · last rebuilt ${d.generated}`;
+  const gpus = uniq(s => s.g).sort((a, b) => {
+    const ia = d.main_gpus.indexOf(a), ib = d.main_gpus.indexOf(b);
+    return (ia < 0) - (ib < 0) || ia - ib || a.localeCompare(b); });
+  const types = ["On-demand", "Spot", "Low-priority", "1-year commitment", "3-year commitment", "Inference (single GPU)"]
+    .filter(t => uniq(s => s.t).includes(t));
+  const counts = [...new Set(d.series.map(s => countKey(s.n)))].sort((a, b) => (a === "fractional") - (b === "fractional") || a - b);
+  buildChecks("company", uniq(s => s.c).sort(), () => true);
+  buildChecks("gpu", gpus, g => g === "H100", g => d.main_gpus.includes(g) ? `<b>${g}</b>` : g);
+  buildChecks("type", types, t => t === "On-demand" || t === "Spot");
+  buildChecks("count", counts, () => true, c => c === "fractional" ? "Fraction of a GPU" : c + (c === "1" ? " GPU" : " GPUs"));
+  buildChecks("region", uniq(s => s.r).sort(), () => true);
+  update("init");
+  coverage();
+}).catch(e => { $("subtitle").textContent = "Could not load data/series.json (" + e + ")"; });
+</script>
+</body>
+</html>

@@ -1,4 +1,6 @@
 
+import os
+import re
 import time
 from datetime import datetime, timezone
 
@@ -12,64 +14,134 @@ URL = (
 
 OUTPUT = "google_cloud_gpu_pricing.csv"
 
+# Every pricing table on the page (Pricing Table 1, 2, 3, ...), not only the first,
+# so A2 (A100), A3 (H100/H200), A4 (B200) and G2/G4 machines are all captured.
 TABLE_SELECTOR = (
-    '[role="region"][aria-label="Pricing Table 1"] table'
+    '[role="region"][aria-label^="Pricing Table"] table'
 )
 
 MAX_RETRIES = 3
 UPDATE_WAIT_MS = 1500
 
 
-def get_gpu_table(page):
-    """Find the visible GPU pricing table by its headers."""
+def find_gpu_tables(page):
+    """
+    Return the indexes of every visible machine pricing table,
+    and print what was found so a layout change is easy to spot.
+    """
 
     tables = page.locator(TABLE_SELECTOR)
+    found = []
 
     for i in range(tables.count()):
         table = tables.nth(i)
 
-        if not table.is_visible():
-            continue
+        try:
+            table.scroll_into_view_if_needed(timeout=3000)
+        except Exception:
+            pass
 
         headers = [
             h.strip()
             for h in table.locator("th").all_inner_texts()
         ]
+        visible = table.is_visible()
+        # machine tables (A2/A3/A4/G2/G4...) and the per-GPU price table for N1 GPUs
+        usable = visible and any(
+            "Machine type" in h or "GPU price" in h for h in headers
+        )
 
-        required = ["Machine type", "GPU", "Components"]
+        print(
+            f"  Table {i}: visible={visible}, usable={usable}, "
+            f"headers={headers[:6]}",
+            flush=True
+        )
 
-        if all(
-            any(name in h for h in headers)
-            for name in required
-        ):
-            return table
+        if usable:
+            found.append(i)
 
-    raise RuntimeError("GPU pricing table not found")
+    if not found:
+        raise RuntimeError("No GPU pricing tables found")
+
+    return found
 
 
-def get_region_dropdown(page):
+def get_gpu_table(page, table_index):
+    """The table_index-th pricing table on the page."""
+
+    return page.locator(TABLE_SELECTOR).nth(table_index)
+
+
+def get_table_title(page, table_index):
+    """Nearest heading above the table, e.g. 'A3 machine types'."""
+
+    return get_gpu_table(page, table_index).evaluate("""
+        table => {
+            let el = table;
+            while (el) {
+                let prev = el.previousElementSibling;
+                while (prev) {
+                    const h = prev.matches("h2,h3")
+                        ? prev : prev.querySelector("h2,h3");
+                    if (h && h.innerText.trim()) return h.innerText.trim();
+                    prev = prev.previousElementSibling;
+                }
+                el = el.parentElement;
+            }
+            return "";
+        }
+    """)
+
+
+def get_region_dropdown(page, table_index):
     """
-    Find the region dropdown belonging to the GPU table.
+    Find the region dropdown belonging to this pricing table.
     """
 
-    table = get_gpu_table(page)
+    table = get_gpu_table(page, table_index)
 
-    section = table.locator(
-        "xpath=ancestor::div[contains(@class, 'UAquKe')][1]"
-    )
+    # 1) the table's own pricing section; 2) otherwise the nearest enclosing
+    #    element that contains a dropdown (some tables share one region selector)
+    own = table.locator("xpath=ancestor::div[contains(@class, 'UAquKe')][1]")
+    enclosing = table.locator("xpath=ancestor::*[.//*[@role='combobox']]")
+    # nearest first: own section, then enclosing elements from the inside out
+    sections = [own] if own.count() else []
+    sections += [enclosing.nth(k) for k in range(enclosing.count() - 1, -1, -1)]
 
-    if section.count() == 0:
-        raise RuntimeError("GPU pricing section not found")
+    for section in sections:
 
-    dropdowns = section.locator('[role="combobox"]')
+        dropdowns = section.locator('[role="combobox"]')
 
-    for i in range(dropdowns.count()):
-        dropdown = dropdowns.nth(i)
+        for i in range(dropdowns.count()):
+            dropdown = dropdowns.nth(i)
 
-        if dropdown.is_visible():
-            return dropdown
+            if dropdown.is_visible() and is_region_dropdown(page, dropdown):
+                return dropdown
 
     raise RuntimeError("GPU region dropdown not found")
+
+
+def is_region_dropdown(page, dropdown):
+    """
+    True if the dropdown selects a region (its shown value looks like
+    'Iowa (us-central1)'), so another selector on the page, such as
+    'Consumption model', is never used.
+    """
+
+    region_like = re.compile(r"\([a-z]+(-[a-z]+)+\d+\)")
+
+    label = dropdown.locator('[jsname="Fb0Bif"]')
+    try:
+        shown = label.first.inner_text(timeout=2000).strip() if label.count() else ""
+    except Exception:
+        shown = ""
+
+    print(f"    dropdown shows: '{shown}'", flush=True)
+
+    if shown:
+        return bool(region_like.search(shown))
+
+    return True   # nothing shown: cannot tell, accept
 
 
 def get_region_listbox(page, dropdown):
@@ -104,10 +176,10 @@ def open_dropdown(dropdown):
         dropdown.click(timeout=5000)
 
 
-def get_regions(page):
-    """Collect every region available in the dropdown."""
+def get_regions(page, table_index):
+    """Collect every region available in the table's dropdown."""
 
-    dropdown = get_region_dropdown(page)
+    dropdown = get_region_dropdown(page, table_index)
 
     open_dropdown(dropdown)
 
@@ -135,12 +207,12 @@ def get_regions(page):
     return list(dict.fromkeys(regions))
 
 
-def select_region(page, region):
+def select_region(page, region, table_index):
     """
     Select a region using the dropdown's linked listbox.
     """
 
-    dropdown = get_region_dropdown(page)
+    dropdown = get_region_dropdown(page, table_index)
 
     current = get_current_region(dropdown)
 
@@ -202,13 +274,13 @@ def select_region(page, region):
     )
 
 
-def scrape_table(page, region):
+def scrape_table(page, region, table_index, table_title):
     """
     Extract the original table values without
     changing the prices or column structure.
     """
 
-    table = get_gpu_table(page)
+    table = get_gpu_table(page, table_index)
 
     data = table.evaluate("""
         table => {
@@ -246,26 +318,28 @@ def scrape_table(page, region):
         records.append({
             "Date Scraped (UTC)": timestamp,
             "Region": region,
+            "Pricing Table": table_index,
+            "Table Title": table_title,
             **record
         })
 
     return records
 
 
-def scrape_region(page, region):
+def scrape_region(page, region, table_index, table_title):
     """
-    Scrape one region, retrying failed selections.
+    Scrape one region of one table, retrying failed selections.
     """
 
     for attempt in range(1, MAX_RETRIES + 1):
 
         try:
-            select_region(page, region)
+            select_region(page, region, table_index)
 
             # Allow asynchronous pricing updates.
             page.wait_for_timeout(UPDATE_WAIT_MS)
 
-            records = scrape_table(page, region)
+            records = scrape_table(page, region, table_index, table_title)
 
             if not records:
                 raise RuntimeError(
@@ -295,10 +369,36 @@ def scrape_region(page, region):
     )
 
 
+def load_history():
+    """
+    Everything collected so far. Each run is ADDED to this file and nothing
+    is ever overwritten, so the file keeps the full price history
+    (every run is kept, identified by its 'Date Scraped (UTC)' timestamp).
+    """
+
+    if not os.path.exists(OUTPUT):
+        return pd.DataFrame()
+
+    return pd.read_csv(OUTPUT, encoding="utf-8-sig")
+
+
+def save(history, records):
+    """Write history + this run's rows (called after every region)."""
+
+    pd.concat(
+        [history, pd.DataFrame(records)],
+        ignore_index=True
+    ).to_csv(OUTPUT, index=False, encoding="utf-8-sig")
+
+
 def main():
+
+    history = load_history()
+    print(f"Existing history: {len(history)} rows", flush=True)
 
     all_records = []
     failed_regions = []
+    regions = []
 
     with sync_playwright() as p:
 
@@ -334,63 +434,69 @@ def main():
             timeout=30000
         )
 
-        get_gpu_table(page)
-
-        regions = get_regions(page)
-
-        if not regions:
-            raise RuntimeError(
-                "No regions discovered"
-            )
+        table_indexes = find_gpu_tables(page)
 
         print(
-            f"Found {len(regions)} regions.",
+            f"Found {len(table_indexes)} usable pricing tables.",
             flush=True
         )
 
-        for i, region in enumerate(regions, 1):
-
-            start = time.monotonic()
-
-            print(
-                f"[{i}/{len(regions)}] "
-                f"Scraping {region}",
-                flush=True
-            )
+        for table_index in table_indexes:
 
             try:
-                records = scrape_region(
-                    page,
-                    region
-                )
-
-                all_records.extend(records)
-
-                # Save after every successful region.
-                df = pd.DataFrame(all_records)
-
-                df.to_csv(
-                    OUTPUT,
-                    index=False,
-                    encoding="utf-8-sig"
-                )
-
-                elapsed = time.monotonic() - start
-
-                print(
-                    f"  SUCCESS: {len(records)} rows "
-                    f"({elapsed:.1f}s)",
-                    flush=True
-                )
-
+                title = get_table_title(page, table_index)
+                table_regions = get_regions(page, table_index)
             except Exception as e:
+                print(f"Table {table_index}: could not read regions - {e}", flush=True)
+                failed_regions.append(f"table {table_index}")
+                continue
 
-                failed_regions.append(region)
+            print(
+                f"\n=== Table {table_index} ({title}): "
+                f"{len(table_regions)} regions ===",
+                flush=True
+            )
+            regions.extend(table_regions)
+
+            for i, region in enumerate(table_regions, 1):
+
+                start = time.monotonic()
 
                 print(
-                    f"  FAILED: {region} - {e}",
+                    f"[{i}/{len(table_regions)}] "
+                    f"Scraping {region}",
                     flush=True
                 )
+
+                try:
+                    records = scrape_region(
+                        page,
+                        region,
+                        table_index,
+                        title
+                    )
+
+                    all_records.extend(records)
+
+                    # Save after every successful region (history + this run).
+                    save(history, all_records)
+
+                    elapsed = time.monotonic() - start
+
+                    print(
+                        f"  SUCCESS: {len(records)} rows "
+                        f"({elapsed:.1f}s)",
+                        flush=True
+                    )
+
+                except Exception as e:
+
+                    failed_regions.append(f"table {table_index}: {region}")
+
+                    print(
+                        f"  FAILED: {region} - {e}",
+                        flush=True
+                    )
 
         browser.close()
 
@@ -402,7 +508,8 @@ def main():
     df = pd.DataFrame(all_records)
 
     print("\n========== SCRAPING SUMMARY ==========")
-    print(f"Total regions: {len(regions)}")
+    print(f"Total table/region pairs: {len(regions)}")
+    print(f"Tables scraped: {df['Pricing Table'].nunique()}")
     print(f"Successful regions: {df['Region'].nunique()}")
     print(f"Failed regions: {len(failed_regions)}")
     print(f"Total rows: {len(df)}")

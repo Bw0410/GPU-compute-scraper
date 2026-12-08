@@ -1,0 +1,50 @@
+name: Build price dashboard
+
+# Rebuilds docs/data/series.json after each scraper run, so the
+# GitHub Pages site (served from /docs) always shows the latest prices.
+on:
+  workflow_run:
+    workflows: ["Run GPU Scraper", "Daily Google Cloud GPU Pricing Scraper"]
+    types: [completed]
+  workflow_dispatch:        # "Run workflow" button for manual rebuilds
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-dashboard
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (latest data)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install pandas numpy
+
+      - name: Build dashboard data
+        run: python build_dashboard.py
+
+      - name: Commit and push
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add docs/data/series.json
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Rebuild price dashboard - $(date -u +'%Y-%m-%d')"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
