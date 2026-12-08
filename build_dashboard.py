@@ -176,6 +176,13 @@ def load_azure():
 
 def load_oci():
     o = pd.read_csv(ROOT / "OCI.csv")
+    # Before 9 Dec 2026 the scraper sometimes recorded a software licence or on-premises
+    # price (e.g. NVIDIA AI Enterprise $2.50) instead of the GPU rental price: drop those rows.
+    wrong = o["GpuProductName"].astype(str).str.contains(
+        "NVIDIA AI Enterprise|Cloud@Customer|Resource Commit", case=False, regex=True)
+    if wrong.any():
+        print(f"  OCI: dropped {wrong.sum()} rows priced from licence/on-prem products")
+    o = o[~wrong]
     gpu = o["Accelerator"].map(canonical_gpu)
     n = o["AcceleratorCount"]
     prod = o["InstanceType"] + " (" + n.map(count_label) + "× " + o["Accelerator"] + ")"
