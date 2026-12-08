@@ -1,0 +1,54 @@
+name: Test Verda scraper
+
+on:
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+  push:
+    paths:
+      - 'Verda_script.py'
+      - '.github/workflows/test_verda_scraper.yml'
+
+jobs:
+  test-scraper:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests pandas lxml beautifulsoup4
+
+      # Scrapes the live page but does NOT write to the CSV
+      - name: Scrape live page and check GPU table
+        run: |
+          python - <<'EOF'
+          from Verda_script import scrape_gpu_table, EXPECTED_COLS
+
+          df = scrape_gpu_table()
+          print(df.to_string(index=False))
+
+          assert list(df.columns)[:len(EXPECTED_COLS)] == EXPECTED_COLS, f"Wrong columns: {list(df.columns)}"
+          assert len(df) > 0, "No rows scraped"
+          assert df['Hardware'].astype(str).str.contains('x ').all(), "Hardware column looks wrong"
+          assert df['Price'].astype(str).str.contains(r'\$').all(), "Price column looks wrong"
+
+          print(f"\nPASS: scraped {len(df)} GPU rows with the right columns.")
+          EOF
+
+      # Runs the full script on a throwaway copy of the CSV, so the real history is untouched
+      - name: Dry-run full script on a copy
+        run: |
+          mkdir -p /tmp/dryrun
+          cp Verda_script.py /tmp/dryrun/
+          if [ -f verda_pricing_history.csv ]; then
+            # drop today's rows from the copy so the script actually scrapes
+            python -c "import pandas as pd, datetime, zoneinfo; t=datetime.datetime.now(zoneinfo.ZoneInfo('Asia/Singapore')).strftime('%Y-%m-%d'); d=pd.read_csv('verda_pricing_history.csv'); d[d['Date'].astype(str)!=t].to_csv('/tmp/dryrun/verda_pricing_history.csv', index=False)"
+          fi
+          python /tmp/dryrun/Verda_script.py
+          echo "---- last rows of CSV ----"
+          tail -n 20 /tmp/dryrun/verda_pricing_history.csv
