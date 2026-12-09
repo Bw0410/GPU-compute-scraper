@@ -146,6 +146,7 @@
         <li><b>On-demand:</b> standard pay-as-you-go price.</li>
         <li><b>Spot / Low-priority:</b> discounted capacity that the provider can reclaim at short notice. AWS spot prices are set by AWS's own algorithm and change gradually; they are not a market auction.</li>
         <li><b>1-year / 3-year commitment (Google):</b> price with a committed-use discount.</li>
+        <li><b>DWS Flex-start / DWS Calendar mode (Google):</b> Google's Dynamic Workload Scheduler prices for capacity requested for a time window; B200 (A4) machines are only listed this way.</li>
         <li><b>Inference (single GPU) (CoreWeave):</b> CoreWeave's separate single-GPU inference price.</li>
       </ul>
       <h2>Provider-specific treatment</h2>
@@ -156,7 +157,7 @@
         <li><b>CoreWeave:</b> one public price list (shown as North America); per-server prices divided by GPUs per server. "Contact sales" entries are excluded. The separate "Europe" file is not used: until 30 November 2026 it was an exact copy of the same prices.</li>
         <li><b>Spheron:</b> prices are already per GPU. "Reserve" (unpriced) GPUs are excluded.</li>
         <li><b>Verda:</b> per-instance prices divided by GPU count; AI-model token prices on the same page are excluded.</li>
-        <li><b>Google Cloud:</b> on-demand and committed-use prices only; the scraped spot column is not reliable yet.</li>
+        <li><b>Google Cloud:</b> on-demand, committed-use and DWS prices. Fractional G4 sizes (1/8, 1/4, 1/2 of an RTX PRO 6000) are converted to a full-GPU price. The scraped spot column is not used (not reliable yet).</li>
       </ul>
       <h2>Known data issues (as of 8 December 2026)</h2>
       <ul>
@@ -373,7 +374,7 @@ fetch("data/series.json").then(r => r.json()).then(d => {
   const gpus = uniq(s => s.g).sort((a, b) => {
     const ia = d.main_gpus.indexOf(a), ib = d.main_gpus.indexOf(b);
     return (ia < 0) - (ib < 0) || ia - ib || a.localeCompare(b); });
-  const types = ["On-demand", "Spot", "Low-priority", "1-year commitment", "3-year commitment", "Inference (single GPU)"]
+  const types = ["On-demand", "Spot", "Low-priority", "1-year commitment", "3-year commitment", "DWS Flex-start", "DWS Calendar mode", "Inference (single GPU)"]
     .filter(t => uniq(s => s.t).includes(t));
   const counts = [...new Set(d.series.map(s => countKey(s.n)))].sort((a, b) => (a === "fractional") - (b === "fractional") || a - b);
   buildChecks("company", uniq(s => s.c).sort(), () => true);

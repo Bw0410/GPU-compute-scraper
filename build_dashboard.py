@@ -269,9 +269,10 @@ def google_gpu(row):
 
 
 def google_count(row):
-    m = re.search(r"GPUs?:\s*(\d+)", str(row.get("Components", "")))
+    # "GPUs: 8", or a fraction of one GPU such as "GPUs: 1/8" (G4 RTX PRO 6000 sizes)
+    m = re.search(r"GPUs?:\s*(\d+)(?:\s*/\s*(\d+))?", str(row.get("Components", "")))
     if m:
-        return float(m.group(1))
+        return float(m.group(1)) / (float(m.group(2)) if m.group(2) else 1.0)
     for col in row.index:
         if "gpu" in col.lower() and ("count" in col.lower() or col.strip().lower() == "gpus"):
             n = pd.to_numeric(str(row[col]).split()[0], errors="coerce")
@@ -300,6 +301,9 @@ def load_google():
         on_demand: "On-demand",
         col("Flexible CUD", "1 Year"): "1-year commitment",
         col("Flexible CUD", "3 Year"): "3-year commitment",
+        # B200 (A4) and some A3 machines are only sold through Dynamic Workload Scheduler
+        col("DWS Flex-start"): "DWS Flex-start",
+        col("DWS Calendar"): "DWS Calendar mode",
     }
     parts = []
     for c, label in price_cols.items():
