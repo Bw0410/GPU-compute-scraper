@@ -39,7 +39,7 @@ def canonical_gpu(name):
         ("GB300", "GB300"), ("GB200", "GB200"), ("GH200", "GH200"),
         ("B300", "B300"), ("B200", "B200"), ("H200", "H200"), ("H100", "H100"),
         ("A100", "A100"), ("MI355X", "MI355X"), ("MI300X", "MI300X"),
-        ("MI25", "MI25"), ("L40S", "L40S"), ("L40", "L40"), ("A10G", "A10G"),
+        ("MI25", "MI25"), ("L40S", "L40S"), ("L40", "L40"), ("A10G", "A10G"), ("K80", "K80"), ("P40", "P40"), ("P4", "P4"),
         ("A10", "A10"), ("T4G", "T4g"), ("T4", "T4"), ("L4", "L4"),
         ("V100", "V100"), ("P100", "P100"), ("M60", "M60"), ("V620", "V620"),
         ("V710", "V710"), ("RTX PRO 6000", "RTX PRO 6000"),
@@ -104,8 +104,13 @@ AZURE_REGION_HINTS = {"southeastasia": "Singapore", "eastasia": "Hong Kong"}
 def load_aws():
     a = pd.read_csv(ROOT / "AMZN.csv", usecols=[
         "Region", "InstanceType", "OS", "SpotPrice", "Accelerator",
-        "AcceleratorCount", "ExtractionDate"])
-    a = a[a["AcceleratorCount"] > 0].copy()       # g6f etc. report 0 (fractional L4)
+        "AcceleratorCount", "AcceleratorMemory_GiB", "ExtractionDate"])
+    # g6f / gr6f hold a fraction of one L4 (24 GB = 22.35 GiB) and report AcceleratorCount 0:
+    # work out the fraction from their GPU memory (2.8 GiB = 1/8, 5.6 = 1/4, 11.2 = 1/2)
+    frac = a["AcceleratorCount"].eq(0) & a["Accelerator"].astype(str).str.contains("L4") \
+        & a["AcceleratorMemory_GiB"].gt(0)
+    a.loc[frac, "AcceleratorCount"] = (a.loc[frac, "AcceleratorMemory_GiB"] / 22.3516 * 8).round() / 8
+    a = a[a["AcceleratorCount"] > 0].copy()       # vt1 (video transcoding, no GPU) dropped
     a["price"] = a["SpotPrice"] / a["AcceleratorCount"]
     gpu = a["Accelerator"].map(canonical_gpu)
     n = a["AcceleratorCount"]
@@ -145,6 +150,21 @@ AZURE_GPU_COUNT = {
     "Standard_NV12ads_V710_v5": 1/2, "Standard_NV24ads_V710_v5": 1,
     "Standard_NV28adms_V710_v5": 1,
     "Standard_ND128isr_NDR_GB200_v6": 4, "Standard_ND128isrf_NDR_GB200_v6": 4,
+    # NC RTX PRO 6000 BSE v6: 36/72/144/288 documented by Microsoft (1/4, 1/2, 1, 2 GPUs);
+    # 32/64/128/132/256/264 have identical prices to those sizes. 8/16/24 and 320/324/336
+    # are left out: GPU count not confirmed.
+    **{f"Standard_NC{v}{m}_xl_RTXPRO6000BSE_v6": n
+       for v, n in [(32, 1/4), (36, 1/4), (64, 1/2), (72, 1/2), (128, 1), (132, 1),
+                    (144, 1), (256, 2), (264, 2), (288, 2)]
+       for m in ("ds", "lds")},
+    # older generations
+    "Standard_NC6_Promo": 1, "Standard_NC12_Promo": 2, "Standard_NC24_Promo": 4,
+    "Standard_NC24r_Promo": 4,                                    # K80
+    "Standard_NV6_Promo": 1, "Standard_NV12_Promo": 2, "Standard_NV24_Promo": 4,
+    "Standard_NV6s_v2": 1, "Standard_NV12s_v2": 2, "Standard_NV24s_v2": 4,  # M60
+    "Standard_ND40s_v2": 8,                                       # V100
+    "Standard_NV4ahs_v4": 1/8, "Standard_NV8ahs_v4": 1/4, "Standard_NV16ahs_v4": 1/2,
+    "Standard_NV32ahs_v4": 1,                                     # MI25
 }
 
 
@@ -161,8 +181,12 @@ def load_azure():
     # (e.g. $0.01 for an 8-GPU VM in eastus3 on 1 Dec 2026)
     for col in ["OnDemandPrice", "SpotPrice", "LowPriorityPrice"]:
         z.loc[z[col] <= 0.02, col] = np.nan
-    # some sizes (e.g. GB200 v6) have no Accelerator value: infer it from the size name
-    gpu = z["Accelerator"].fillna(z["InstanceType"]).map(canonical_gpu)
+    # Older rows of some sizes have no Accelerator value (the scraper learned them on
+    # 8 Dec 2026): take the GPU from newer rows of the same size, else from the size name.
+    known = z.dropna(subset=["Accelerator"]).drop_duplicates("InstanceType") \
+        .set_index("InstanceType")["Accelerator"]
+    gpu = z["Accelerator"].fillna(z["InstanceType"].map(known)) \
+        .fillna(z["InstanceType"]).map(canonical_gpu)
     prod = z["InstanceType"].str.replace("Standard_", "", regex=False) + \
         " (" + z["n"].map(count_label) + "× " + gpu + ")"
     # a spot price identical to on-demand means no real spot offer was published
@@ -285,6 +309,7 @@ def google_count(row):
 def load_google():
     g = pd.read_csv(ROOT / "google_cloud_gpu_pricing.csv", encoding="utf-8-sig")
     g.columns = [re.sub(r"\s+", " ", c).replace("info", "").strip() for c in g.columns]
+    raw = g
     g = g[g["Machine type"].notna() & g["Machine type"].astype(str).str.contains(r"\d")].copy()
     g["gpu"] = g.apply(google_gpu, axis=1)
     g["n"] = g.apply(google_count, axis=1)
@@ -313,6 +338,22 @@ def load_google():
         parts.append(frame(date=g["date"], company="Google Cloud", gpu=g["gpu"], product=prod,
                            gpu_count=g["n"], region=g["Region"], price_type=label,
                            os="Linux", price_per_gpu_hr=g[c].map(money) / g["n"]))
+
+    # "GPU Attachment pricing" table: GPUs attached to general-purpose (N1) VMs, priced per GPU
+    a = raw[raw["Model"].notna()].copy() if "Model" in raw else raw.iloc[0:0]
+    if len(a):
+        a["date"] = pd.to_datetime(a["Date Scraped (UTC)"], utc=True, format="mixed").dt.strftime("%Y-%m-%d")
+        gpu = a["Model"].map(canonical_gpu)
+        prod = a["Model"].str.replace("NVIDIA ", "", regex=False) + " (attached to N1 VM, per GPU)"
+        att_cols = {"GPU price": "On-demand", "1 year commitment": "1-year commitment",
+                    "3 year commitment": "3-year commitment"}
+        for key, label in att_cols.items():
+            c = next((c for c in a.columns if c.lower().startswith(key.lower())), None)
+            if c is None:
+                continue
+            parts.append(frame(date=a["date"], company="Google Cloud", gpu=gpu, product=prod,
+                               gpu_count=1, region=a["Region"], price_type=label, os="Linux",
+                               price_per_gpu_hr=a[c].map(money)))
     return pd.concat(parts)
 
 

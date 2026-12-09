@@ -151,13 +151,13 @@
       </ul>
       <h2>Provider-specific treatment</h2>
       <ul>
-        <li><b>AWS:</b> spot prices only; median across availability zones within each region. Instances with fractional GPUs (g6f, gr6f) are excluded.</li>
-        <li><b>Azure:</b> GPUs per VM size taken from Azure's published size tables; fractional sizes (e.g. 1/6 of an A10) are converted to a full-GPU price. Sizes without a known GPU count are excluded. Spot prices identical to on-demand are treated as missing.</li>
+        <li><b>AWS:</b> spot prices only; median across availability zones within each region. Fractional L4 instances (g6f, gr6f) are converted to a full-GPU price using their GPU memory (e.g. 2.8 GiB = 1/8 of an L4). vt1 instances (video transcoding chips, not GPUs) are excluded.</li>
+        <li><b>Azure:</b> GPUs per VM size taken from Azure's published size tables; fractional sizes (e.g. 1/6 of an A10) are converted to a full-GPU price. RTX PRO 6000 v6 sizes whose GPU count is not confirmed (8/16/24 and 320/324/336 vCPU sizes) are excluded. Spot prices identical to on-demand are treated as missing.</li>
         <li><b>Oracle (OCI):</b> one global price for all commercial regions.</li>
         <li><b>CoreWeave:</b> one public price list (shown as North America); per-server prices divided by GPUs per server. "Contact sales" entries are excluded. The separate "Europe" file is not used: until 30 November 2026 it was an exact copy of the same prices.</li>
         <li><b>Spheron:</b> prices are already per GPU. "Reserve" (unpriced) GPUs are excluded.</li>
         <li><b>Verda:</b> per-instance prices divided by GPU count; AI-model token prices on the same page are excluded.</li>
-        <li><b>Google Cloud:</b> on-demand, committed-use and DWS prices. Fractional G4 sizes (1/8, 1/4, 1/2 of an RTX PRO 6000) are converted to a full-GPU price. The scraped spot column is not used (not reliable yet).</li>
+        <li><b>Google Cloud:</b> on-demand, committed-use and DWS prices, including the "GPU Attachment" table (T4, P4, V100, P100 attached to N1 VMs, priced per GPU). Fractional G4 sizes (1/8, 1/4, 1/2 of an RTX PRO 6000) are converted to a full-GPU price. The scraped spot column is not used (not reliable yet).</li>
       </ul>
       <h2>Known data issues (as of 8 December 2026)</h2>
       <ul>
