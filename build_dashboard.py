@@ -294,8 +294,10 @@ def load_google():
     def col(*words):
         return next((c for c in g.columns if all(w.lower() in c.lower() for w in words)), None)
 
+    # on-demand column is exactly "Price (USD)" (plus footnote marks), not "DWS ... price (USD)"
+    on_demand = next((c for c in g.columns if c.startswith("Price (USD)")), None)
     price_cols = {
-        col("Price (USD)"): "On-demand",
+        on_demand: "On-demand",
         col("Flexible CUD", "1 Year"): "1-year commitment",
         col("Flexible CUD", "3 Year"): "3-year commitment",
     }
