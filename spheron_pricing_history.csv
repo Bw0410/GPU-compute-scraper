@@ -884,3 +884,18 @@ Date,GPU,Family,VRAM_GB,RAM_GB,vCPUs,NVMe_GB,OnDemandPriceUSD_perGPUhr,SpotPrice
 2026-12-09,Vera Rubin,Rubin,288.0,,,,,,,Reserve,Ships H2 2026 · Specs at launch
 2026-12-09,GB300,Blackwell,288.0,,,,,,,Reserve,Blackwell Ultra · 288 GB HBM3e · NVLink 5
 2026-12-09,GB200,Blackwell,192.0,,,,,,,Reserve,Blackwell · 192 GB HBM3e · NVLink 5
+2026-12-11,B300,Blackwell,288.0,1920.0,224.0,41000.0,11.4,8.66,24.0,Priced,
+2026-12-11,H100,Hopper,80.0,800.0,96.0,200.0,4.2,1.3,69.0,Priced,
+2026-12-11,B200,Blackwell,192.0,2900.0,208.0,22528.0,8.03,6.53,19.0,Priced,
+2026-12-11,H200,Hopper,141.0,1904.0,208.0,30000.0,5.22,1.36,74.0,Priced,
+2026-12-11,MI300X,CDNA 3,192.0,481.0,26.0,13194.0,3.59,,,Priced,
+2026-12-11,GH200,Hopper,96.0,432.0,64.0,4096.0,2.75,,,Priced,
+2026-12-11,A100,Ampere,80.0,120.0,28.0,850.0,1.49,0.97,35.0,Priced,
+2026-12-11,RTX PRO 6000,Blackwell,96.0,288.0,30.0,700.0,2.39,1.61,33.0,Priced,
+2026-12-11,RTX 5090,Blackwell,32.0,200.0,120.0,7200.0,0.84,0.61,27.0,Priced,
+2026-12-11,RTX 6000 Ada,,48.0,72.0,12.0,350.0,0.8,,,Priced,
+2026-12-11,L40S,Ada,48.0,72.0,12.0,625.0,1.06,0.48,55.0,Priced,
+2026-12-11,RTX 4090,Ada,24.0,438.0,120.0,7682.0,0.83,0.36,57.0,Priced,
+2026-12-11,Vera Rubin,Rubin,288.0,,,,,,,Reserve,Ships H2 2026 · Specs at launch
+2026-12-11,GB300,Blackwell,288.0,,,,,,,Reserve,Blackwell Ultra · 288 GB HBM3e · NVLink 5
+2026-12-11,GB200,Blackwell,192.0,,,,,,,Reserve,Blackwell · 192 GB HBM3e · NVLink 5
