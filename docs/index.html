@@ -137,6 +137,7 @@
         <li>All prices are <b>US dollars per GPU-hour</b>: the listed hourly price of a product divided by the number of GPUs in it.</li>
         <li>Each <b>product</b> (instance type or configuration) is kept separate, so an 8-GPU H100 server and a 1-GPU H100 VM are different lines. Multi-GPU products usually include faster GPU-to-GPU networking.</li>
         <li>Prices are <b>published list prices</b>, not negotiated or transacted prices. Large customers typically pay less under long-term contracts.</li>
+        <li><b>Why many lines are flat:</b> Azure, Oracle and Google change their list prices rarely (99% of Azure series did not change at all from October to December). Day-to-day movement comes from AWS spot prices and from Spheron, Verda and CoreWeave, which reprice more often. Select "Spot" only, or untick Azure, to see the moving prices.</li>
         <li>Data are collected once a day by automated scrapers and this page is rebuilt after each run. Missing days appear as gaps in the lines; they are not filled in.</li>
         <li>"Median" location mode shows, for each product and day, the median price across the selected locations.</li>
       </ul>
@@ -145,23 +146,25 @@
         <li><b>On-demand:</b> standard pay-as-you-go price.</li>
         <li><b>Spot / Low-priority:</b> discounted capacity that the provider can reclaim at short notice. AWS spot prices are set by AWS's own algorithm and change gradually; they are not a market auction.</li>
         <li><b>1-year / 3-year commitment (Google):</b> price with a committed-use discount.</li>
+        <li><b>DWS Flex-start / DWS Calendar mode (Google):</b> Google's Dynamic Workload Scheduler prices for capacity requested for a time window; B200 (A4) machines are only listed this way.</li>
         <li><b>Inference (single GPU) (CoreWeave):</b> CoreWeave's separate single-GPU inference price.</li>
       </ul>
       <h2>Provider-specific treatment</h2>
       <ul>
-        <li><b>AWS:</b> spot prices only; median across availability zones within each region. Instances with fractional GPUs (g6f, gr6f) are excluded.</li>
-        <li><b>Azure:</b> GPUs per VM size taken from Azure's published size tables; fractional sizes (e.g. 1/6 of an A10) are converted to a full-GPU price. Sizes without a known GPU count are excluded. Spot prices identical to on-demand are treated as missing.</li>
+        <li><b>AWS:</b> spot prices only; median across availability zones within each region. Fractional L4 instances (g6f, gr6f) are converted to a full-GPU price using their GPU memory (e.g. 2.8 GiB = 1/8 of an L4). vt1 instances (video transcoding chips, not GPUs) are excluded.</li>
+        <li><b>Azure:</b> GPUs per VM size taken from Azure's published size tables; fractional sizes (e.g. 1/6 of an A10) are converted to a full-GPU price. RTX PRO 6000 v6 sizes whose GPU count is not confirmed (8/16/24 and 320/324/336 vCPU sizes) are excluded. Spot prices identical to on-demand are treated as missing.</li>
         <li><b>Oracle (OCI):</b> one global price for all commercial regions.</li>
-        <li><b>CoreWeave:</b> North America and Europe price lists; per-server prices divided by GPUs per server. "Contact sales" entries are excluded.</li>
+        <li><b>CoreWeave:</b> one public price list (shown as North America); per-server prices divided by GPUs per server. "Contact sales" entries are excluded. The separate "Europe" file is not used: until 30 November 2026 it was an exact copy of the same prices.</li>
         <li><b>Spheron:</b> prices are already per GPU. "Reserve" (unpriced) GPUs are excluded.</li>
         <li><b>Verda:</b> per-instance prices divided by GPU count; AI-model token prices on the same page are excluded.</li>
-        <li><b>Google Cloud:</b> on-demand and committed-use prices only; the scraped spot column is not reliable yet.</li>
+        <li><b>Google Cloud:</b> on-demand, committed-use and DWS prices, including the "GPU Attachment" table (T4, P4, V100, P100 attached to N1 VMs, priced per GPU). Fractional G4 sizes (1/8, 1/4, 1/2 of an RTX PRO 6000) are converted to a full-GPU price. The scraped spot column is not used (not reliable yet).</li>
       </ul>
       <h2>Known data issues (as of 8 December 2026)</h2>
       <ul>
         <li><b>Verda:</b> GPU prices stopped being captured after 4 November 2026; since then the scraper picks up AI-model token prices instead (the page layout changed).</li>
         <li><b>Google Cloud:</b> history starts 8 December 2026. Earlier runs overwrote the file instead of appending. Only L4 and RTX PRO 6000 machine types are currently captured.</li>
-        <li><b>CoreWeave Europe:</b> GPU prices are no longer in CoreWeave's pricing page HTML after 30 November 2026; only North America is collected.</li>
+        <li><b>CoreWeave repricing:</b> on 1 December 2026 CoreWeave raised its list prices (e.g. HGX H100 server from $49.24 to $64.56 per hour, +31%; L40 and RTX PRO 6000 roughly doubled). This is a real price change, not a data error.</li>
+        <li><b>Azure:</b> placeholder prices of $0.01 that Azure briefly publishes for newly launched regions (eastus3, 1 December 2026) are excluded.</li>
         <li><b>Oracle (OCI):</b> before 9 December 2026, H100, H200, B200, GB200 and L40S were recorded at a software-licence or on-premises price (e.g. $2.50 instead of $10.00 for H100). Those rows are excluded; correct prices are collected from 9 December.</li>
         <li>The <b>Data coverage</b> tab flags any company and GPU whose data has gone stale.</li>
       </ul>
@@ -371,7 +374,7 @@ fetch("data/series.json").then(r => r.json()).then(d => {
   const gpus = uniq(s => s.g).sort((a, b) => {
     const ia = d.main_gpus.indexOf(a), ib = d.main_gpus.indexOf(b);
     return (ia < 0) - (ib < 0) || ia - ib || a.localeCompare(b); });
-  const types = ["On-demand", "Spot", "Low-priority", "1-year commitment", "3-year commitment", "Inference (single GPU)"]
+  const types = ["On-demand", "Spot", "Low-priority", "1-year commitment", "3-year commitment", "DWS Flex-start", "DWS Calendar mode", "Inference (single GPU)"]
     .filter(t => uniq(s => s.t).includes(t));
   const counts = [...new Set(d.series.map(s => countKey(s.n)))].sort((a, b) => (a === "fractional") - (b === "fractional") || a - b);
   buildChecks("company", uniq(s => s.c).sort(), () => true);
