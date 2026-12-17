@@ -6,6 +6,9 @@ on:
   workflow_run:
     workflows: ["Run GPU Scraper", "Daily Google Cloud GPU Pricing Scraper"]
     types: [completed]
+  push:                     # rebuild when the dashboard code itself changes
+    branches: [main]
+    paths: ['build_dashboard.py', 'docs/index.html']
   workflow_dispatch:        # "Run workflow" button for manual rebuilds
 
 permissions:
